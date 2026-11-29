@@ -1,6 +1,9 @@
 using System;
 using System.Data;
 using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net.Mail;
 using System.Windows.Forms;
 using Microsoft.Data.SqlClient;
 
@@ -8,42 +11,32 @@ namespace WinFormsApp
 {
     public partial class Form1 : Form
     {
-        // -------------------------------------------------------------
-        // BIẾN TOÀN CỤC TAB 1 & DÙNG CHUNG (GLOBAL VARIABLES)
-        // -------------------------------------------------------------
-        // Biến dùng để ghi nhớ chỉ số (Index) của dòng đang được click trên bảng Sinh Viên.
-        // Giá trị -1 nghĩa là hiện tại không có dòng nào đang được chọn.
+        // 1. Khai báo biến dùng chung và khởi tạo Form
         private int lastClickedRowIndexSV = -1;
-
-        // Khai báo đối tượng TextBox dùng làm thanh tìm kiếm cho Tab 1
         private TextBox txtTimSV = new TextBox();
-
-        // Khởi tạo đối tượng kết nối với cơ sở dữ liệu SQL Server thông qua class DatabaseHelper
+        private Button btnMoiTab2 = new Button();
+        private Button btnMoiTab3 = new Button();
         private readonly DatabaseHelper dbHelper = new DatabaseHelper();
 
-        // Hàm khởi tạo Form mặc định của WinForms
         public Form1()
         {
             InitializeComponent();
         }
 
-        // ==============================================================
-        // 1. SỰ KIỆN KHI FORM VỪA MỞ LÊN (LOAD FORM)
-        // ==============================================================
+        // 2. Thiết lập cấu hình, nâng cấp giao diện và tải dữ liệu khi mở Form
         private void Form1_Load(object? sender, EventArgs e)
         {
-            // Thiết lập giá trị mặc định cho các ComboBox
+            // Giá trị mặc định cho ComboBox và DateTimePicker
             GioiTinh.SelectedIndex = 0;
             cboTinhTrangTSV.SelectedIndex = 0;
             cboTinhTrangTTV.SelectedIndex = 0;
 
-            // Thiết lập giá trị mặc định cho các ô chọn ngày tháng
             dtbNgaySinh.Value = DateTime.Now.AddYears(-18);
             dtpNgayCapTSV.Value = DateTime.Now;
             dtpNgayCapTTV.Value = DateTime.Now;
             dtpHanSD_TTV.Value = DateTime.Now.AddYears(4);
 
-            // Cấu hình chọn cả dòng và khóa sửa trực tiếp cho 3 bảng dữ liệu
+            // Cấu hình chọn dòng cho 3 bảng DataGridView
             DataGridView[] grids = { dgvSinhVien, dgvTheSV, dgvTheTV };
             foreach (var dgv in grids)
             {
@@ -53,109 +46,506 @@ namespace WinFormsApp
                 dgv.AllowUserToAddRows = false;
             }
 
-            // Neo bảng vào 4 cạnh để tự giãn khi phóng to cửa sổ
-            tabControl1.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            dgvSinhVien.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            dgvTheSV.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            dgvTheTV.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            dgvSinhVien.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.DisplayedCells;
 
-            // Khóa các ô Mã tự động sinh
+            // Đặt lại trạng thái chọn dòng khi dữ liệu thay đổi hoặc sắp xếp cột
+            dgvSinhVien.DataBindingComplete += (s, ev) =>
+            {
+                dgvSinhVien.ClearSelection();
+                lastClickedRowIndexSV = -1;
+            };
+            dgvTheSV.DataBindingComplete += (s, ev) =>
+            {
+                dgvTheSV.ClearSelection();
+                lastClickedRowIndexTSV = -1;
+            };
+            dgvTheTV.DataBindingComplete += (s, ev) =>
+            {
+                dgvTheTV.ClearSelection();
+                lastClickedRowIndexTTV = -1;
+            };
+
+            // Khóa các ô mã tự sinh và gán sự kiện nút Làm mới cho Tab 2, Tab 3
             txtMaSV.ReadOnly = true;
             txtMaTheSV.ReadOnly = true;
             txtMaTheTV.ReadOnly = true;
-            txtMaSV.BackColor = Color.LightGray;
-            txtMaTheSV.BackColor = Color.LightGray;
-            txtMaTheTV.BackColor = Color.LightGray;
 
-            // --- 1. TẠO THANH TÌM KIẾM TAB 1 (Căn thẳng hàng bên phải nút Làm mới - button1) ---
-            Label lblTimSV = new Label { Text = "Tìm kiếm:", AutoSize = true };
-            lblTimSV.Location = new Point(button1.Right + 15, button1.Top + (button1.Height - lblTimSV.PreferredHeight) / 2);
-            tabSinhVien.Controls.Add(lblTimSV);
+            btnMoiTab2.Text = "Làm mới";
+            btnMoiTab2.Click += btnLamMoiTSV_Click;
 
-            int xTimSV = lblTimSV.Left + lblTimSV.PreferredWidth + 5;
-            txtTimSV.Location = new Point(xTimSV, button1.Top + (button1.Height - txtTimSV.Height) / 2);
-            txtTimSV.Width = dgvSinhVien.Right - xTimSV;
-            txtTimSV.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            txtTimSV.PlaceholderText = "Tên, Mã SV, Lớp, SĐT, Tình trạng...";
-            txtTimSV.TextChanged += txtTimSV_TextChanged;
-            tabSinhVien.Controls.Add(txtTimSV);
+            btnMoiTab3.Text = "Làm mới";
+            btnMoiTab3.Click += btnLamMoiTTV_Click;
 
-            // --- 2. TẠO NÚT LÀM MỚI & THANH TÌM KIẾM TAB 2 (Căn thẳng hàng theo nút Xóa Thẻ SV) ---
-            if (btnXoaTSV.Parent != null)
-            {
-                Button btnMoiTab2 = new Button();
-                btnMoiTab2.Text = "Làm mới";
-                btnMoiTab2.Size = btnXoaTSV.Size;
-                btnMoiTab2.Location = new Point(btnXoaTSV.Right + 12, btnXoaTSV.Top);
-                btnMoiTab2.Click += btnLamMoiTSV_Click;
-                tabTheSV.Controls.Add(btnMoiTab2);
+            // Nâng cấp và căn chỉnh lại bố cục toàn bộ 3 tab
+            NangCapGiaoDien();
 
-                Label lblTimTSV = new Label { Text = "Tìm kiếm:", AutoSize = true };
-                lblTimTSV.Location = new Point(btnMoiTab2.Right + 15, btnMoiTab2.Top + (btnMoiTab2.Height - lblTimTSV.PreferredHeight) / 2);
-                tabTheSV.Controls.Add(lblTimTSV);
-
-                int xTimTSV = lblTimTSV.Left + lblTimTSV.PreferredWidth + 5;
-                txtTimTSV.Location = new Point(xTimTSV, btnMoiTab2.Top + (btnMoiTab2.Height - txtTimTSV.Height) / 2);
-                txtTimTSV.Width = dgvTheSV.Right - xTimTSV;
-                txtTimTSV.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-                txtTimTSV.PlaceholderText = "Mã thẻ, Mã SV, Tình trạng...";
-                txtTimTSV.TextChanged += txtTimTSV_TextChanged;
-                {
-                    if (dgvTheSV.DataSource is DataTable dt)
-                    {
-                        string kw = txtTimTSV.Text.Trim().Replace("'", "''");
-                        dt.DefaultView.RowFilter = string.IsNullOrEmpty(kw) ? "" :
-                            $"[Mã Thẻ SV] LIKE '%{kw}%' OR [Mã SV] LIKE '%{kw}%' OR [Tình Trạng] LIKE '%{kw}%' OR ISNULL([Ghi Chú], '') LIKE '%{kw}%'";
-                        dgvTheSV.ClearSelection();
-                        lastClickedRowIndexTSV = -1;
-                    }
-                };
-                tabTheSV.Controls.Add(txtTimTSV);
-            }
-
-            // --- 3. TẠO NÚT LÀM MỚI & THANH TÌM KIẾM TAB 3 (Căn thẳng hàng theo nút Xóa Thẻ TV) ---
-            if (btnXoaTTV.Parent != null)
-            {
-                Button btnMoiTab3 = new Button();
-                btnMoiTab3.Text = "Làm mới";
-                btnMoiTab3.Size = btnXoaTTV.Size;
-                btnMoiTab3.Location = new Point(btnXoaTTV.Right + 12, btnXoaTTV.Top);
-                btnMoiTab3.Click += btnLamMoiTTV_Click;
-                tabTheTV.Controls.Add(btnMoiTab3);
-
-                Label lblTimTTV = new Label { Text = "Tìm kiếm:", AutoSize = true };
-                lblTimTTV.Location = new Point(btnMoiTab3.Right + 15, btnMoiTab3.Top + (btnMoiTab3.Height - lblTimTTV.PreferredHeight) / 2);
-                tabTheTV.Controls.Add(lblTimTTV);
-
-                int xTimTTV = lblTimTTV.Left + lblTimTTV.PreferredWidth + 5;
-                txtTimTTV.Location = new Point(xTimTTV, btnMoiTab3.Top + (btnMoiTab3.Height - txtTimTTV.Height) / 2);
-                txtTimTTV.Width = dgvTheTV.Right - xTimTTV;
-                txtTimTTV.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-                txtTimTTV.PlaceholderText = "Mã thẻ, Mã SV, Tình trạng...";
-                txtTimTTV.TextChanged += txtTimTTV_TextChanged;
-                {
-                    if (dgvTheTV.DataSource is DataTable dt)
-                    {
-                        string kw = txtTimTTV.Text.Trim().Replace("'", "''");
-                        dt.DefaultView.RowFilter = string.IsNullOrEmpty(kw) ? "" :
-                            $"[Mã Thẻ TV] LIKE '%{kw}%' OR [Mã SV] LIKE '%{kw}%' OR [Tình Trạng] LIKE '%{kw}%'";
-                        dgvTheTV.ClearSelection();
-                        lastClickedRowIndexTTV = -1;
-                    }
-                };
-                tabTheTV.Controls.Add(txtTimTTV);
-            }
-
-            // Tải dữ liệu từ Database lên giao diện
+            // Tải dữ liệu ban đầu từ SQL Server
             LoadData();
             LoadTheSVData();
             LoadTheTVData();
             LoadComboBoxMaSV();
         }
 
-        // ==============================================================
-        // 2. HÀM TẢI DỮ LIỆU TỔNG HỢP CHO TAB 1
-        // ==============================================================
+        // 3. Nâng cấp giao diện và căn chỉnh bố cục tự động cho cả 3 tab
+        private void NangCapGiaoDien()
+        {
+            Color mauHeader = Color.FromArgb(30, 58, 138);
+            Color mauNen = Color.FromArgb(241, 245, 249);
+            Color mauChu = Color.FromArgb(30, 41, 59);
+            Color mauVien = Color.FromArgb(203, 213, 225);
+            Color mauReadOnly = Color.FromArgb(226, 232, 240);
+
+            Color mauThem = Color.FromArgb(16, 185, 129);
+            Color mauSua = Color.FromArgb(245, 158, 11);
+            Color mauXoa = Color.FromArgb(239, 68, 68);
+            Color mauLamMoi = Color.FromArgb(100, 116, 139);
+            Color[] boMauNut = { mauThem, mauSua, mauXoa, mauLamMoi };
+
+            BackColor = mauNen;
+
+            // Gắn thanh Header màu xanh đậm lên trên cùng trước khi tính kích thước TabPage
+            Panel pnHeader = TaoThanhHeader(mauHeader);
+            Controls.Add(pnHeader);
+
+            tabControl1.Dock = DockStyle.Fill;
+            tabControl1.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            tabControl1.Padding = new Point(14, 6);
+            tabControl1.BringToFront();
+
+            ClientSize = new Size(1080, 650);
+            MinimumSize = new Size(980, 580);
+            CenterToScreen();
+            PerformLayout();
+
+            int tabW = tabControl1.DisplayRectangle.Width > 0 ? tabControl1.DisplayRectangle.Width : ClientSize.Width - 8;
+            int tabH = tabControl1.DisplayRectangle.Height > 0 ? tabControl1.DisplayRectangle.Height : ClientSize.Height - pnHeader.Height - 36;
+            int margin = 16;
+            int cardW = tabW - margin * 2;
+
+            // Đồng bộ kích thước nền cho cả 3 tab để neo Anchor không bị lệch khi chuyển tab
+            TabPage[] tabs = { tabSinhVien, tabTheSV, tabTheTV };
+            foreach (TabPage tab in tabs)
+            {
+                tab.SuspendLayout();
+                tab.BackColor = mauNen;
+                tab.Size = new Size(tabW, tabH);
+            }
+
+            // Bố trí Tab 1: Quản lý Sinh Viên
+            Panel pnInputSV = TaoCardTrang(margin, 12, cardW, 132, mauVien);
+            tabSinhVien.Controls.Add(pnInputSV);
+            BoTriInputTab1(pnInputSV, cardW, mauChu, mauReadOnly);
+
+            Panel pnToolSV = BoTriThanhCongCu(
+                tabSinhVien, margin, pnInputSV.Bottom + 10, cardW, mauVien, mauChu,
+                new[] { btnThem, btnSua, btnXoa, button1 },
+                boMauNut,
+                new[] { 106, 106, 106, 106 },
+                txtTimSV, "Tên, Mã SV, Lớp, SĐT, Tình trạng...", txtTimSV_TextChanged);
+
+            BoTriBang(tabSinhVien, dgvSinhVien, margin, pnToolSV.Bottom + 10, cardW, tabH, mauHeader, mauChu);
+
+            // Bố trí Tab 2: Cấp Thẻ Sinh Viên
+            Panel pnInputTSV = TaoCardTrang(margin, 12, cardW, 96, mauVien);
+            tabTheSV.Controls.Add(pnInputTSV);
+            BoTriInputTab2(pnInputTSV, cardW, mauChu, mauReadOnly);
+
+            Panel pnToolTSV = BoTriThanhCongCu(
+                tabTheSV, margin, pnInputTSV.Bottom + 10, cardW, mauVien, mauChu,
+                new[] { btnThemTSV, btnSuaTSV, btnXoaTSV, btnMoiTab2 },
+                boMauNut,
+                new[] { 116, 124, 102, 102 },
+                txtTimTSV, "Mã thẻ, Mã SV, Tình trạng...", txtTimTSV_TextChanged);
+
+            BoTriBang(tabTheSV, dgvTheSV, margin, pnToolTSV.Bottom + 10, cardW, tabH, mauHeader, mauChu);
+
+            // Bố trí Tab 3: Cấp Thẻ Thư Viện
+            Panel pnInputTTV = TaoCardTrang(margin, 12, cardW, 96, mauVien);
+            tabTheTV.Controls.Add(pnInputTTV);
+            BoTriInputTab3(pnInputTTV, cardW, mauChu, mauReadOnly);
+
+            Panel pnToolTTV = BoTriThanhCongCu(
+                tabTheTV, margin, pnInputTTV.Bottom + 10, cardW, mauVien, mauChu,
+                new[] { btnThemTTV, btnSuaTTV, btnXoaTTV, btnMoiTab3 },
+                boMauNut,
+                new[] { 116, 124, 102, 102 },
+                txtTimTTV, "Mã thẻ, Mã SV, Tình trạng...", txtTimTTV_TextChanged);
+
+            BoTriBang(tabTheTV, dgvTheTV, margin, pnToolTTV.Bottom + 10, cardW, tabH, mauHeader, mauChu);
+
+            foreach (TabPage tab in tabs)
+            {
+                tab.ResumeLayout(true);
+            }
+        }
+
+        // 4. Các hàm dựng khung trắng, bố trí ô nhập liệu, thanh công cụ và bảng dữ liệu
+        private Panel TaoCardTrang(int x, int y, int width, int height, Color mauVien)
+        {
+            Panel pn = new Panel
+            {
+                Location = new Point(x, y),
+                Size = new Size(width, height),
+                BackColor = Color.White,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+
+            pn.Paint += (s, ev) =>
+            {
+                using (Pen pen = new Pen(mauVien, 1))
+                {
+                    ev.Graphics.DrawRectangle(pen, 0, 0, pn.Width - 1, pn.Height - 1);
+                }
+
+                using (Pen penCbo = new Pen(Color.FromArgb(148, 163, 184), 1))
+                {
+                    foreach (Control c in pn.Controls)
+                    {
+                        if (c is ComboBox)
+                        {
+                            ev.Graphics.DrawRectangle(penCbo, c.Left - 1, c.Top - 1, c.Width + 1, c.Height + 1);
+                        }
+                    }
+                }
+            };
+            pn.Resize += (s, ev) => pn.Invalidate();
+
+            return pn;
+        }
+
+        private void DatDongInput(Panel pn, Label lbl, Control input, int xLbl, int xInput, int y, int width, bool gianPhai = false)
+        {
+            pn.Controls.Add(lbl);
+            pn.Controls.Add(input);
+
+            lbl.AutoSize = true;
+            lbl.Location = new Point(xLbl, y + 3);
+            lbl.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+
+            input.Location = new Point(xInput, y);
+            input.Width = Math.Max(140, width);
+            input.Anchor = gianPhai
+                ? (AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right)
+                : (AnchorStyles.Top | AnchorStyles.Left);
+        }
+
+        private void DinhDangControlsTrongCard(Panel pn, Color mauChu, Color mauReadOnly)
+        {
+            Font fontNhan = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            Font fontNhap = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+
+            foreach (Control ctrl in pn.Controls)
+            {
+                if (ctrl is Label lbl)
+                {
+                    lbl.Font = fontNhan;
+                    lbl.ForeColor = mauChu;
+                    lbl.BackColor = Color.Transparent;
+                }
+                else if (ctrl is TextBox txt)
+                {
+                    txt.Font = fontNhap;
+                    txt.BorderStyle = BorderStyle.FixedSingle;
+                    txt.BackColor = txt.ReadOnly ? mauReadOnly : Color.White;
+                    txt.ForeColor = txt.ReadOnly ? Color.FromArgb(71, 85, 105) : mauChu;
+                }
+                else if (ctrl is ComboBox cbo)
+                {
+                    cbo.Font = fontNhap;
+                    cbo.BackColor = Color.White;
+                    cbo.ForeColor = mauChu;
+                    cbo.FlatStyle = FlatStyle.Flat;
+                }
+                else if (ctrl is DateTimePicker dtp)
+                {
+                    dtp.Font = fontNhap;
+                }
+            }
+        }
+
+        private void BoTriInputTab1(Panel pn, int cardW, Color mauChu, Color mauReadOnly)
+        {
+            int wCol3 = cardW - 700 - 18;
+            DatDongInput(pn, lblSV1, txtMaSV, 18, 102, 16, 195);
+            DatDongInput(pn, lblSV2, txtTen, 18, 102, 54, 195);
+            DatDongInput(pn, lblSV3, GioiTinh, 18, 102, 92, 195);
+
+            DatDongInput(pn, lblSV4, dtbNgaySinh, 325, 415, 16, 195);
+            DatDongInput(pn, lblSV5, txtLop, 325, 415, 54, 195);
+            DatDongInput(pn, lblSV6, txtKhoa, 325, 415, 92, 195);
+
+            DatDongInput(pn, lblSV7, txtSDT, 638, 700, 16, wCol3, true);
+            DatDongInput(pn, lblSV8, txtEmail, 638, 700, 54, wCol3, true);
+
+            DinhDangControlsTrongCard(pn, mauChu, mauReadOnly);
+        }
+
+        private void BoTriInputTab2(Panel pn, int cardW, Color mauChu, Color mauReadOnly)
+        {
+            int wCol3 = cardW - 728 - 18;
+            DatDongInput(pn, lblTSV1, txtMaTheSV, 18, 118, 16, 215);
+            DatDongInput(pn, lblTSV2, cboMaSV_TSV, 18, 118, 54, 215);
+
+            DatDongInput(pn, lblTSV3, dtpNgayCapTSV, 358, 448, 16, 185);
+            DatDongInput(pn, lblTSV4, cboTinhTrangTSV, 358, 448, 54, 185);
+
+            DatDongInput(pn, lblTSV5, txtGhiChuTSV, 658, 728, 16, wCol3, true);
+            txtGhiChuTSV.Height = 62;
+
+            DinhDangControlsTrongCard(pn, mauChu, mauReadOnly);
+        }
+
+        private void BoTriInputTab3(Panel pn, int cardW, Color mauChu, Color mauReadOnly)
+        {
+            int wCol3 = cardW - 746 - 18;
+            DatDongInput(pn, lblTTV1, txtMaTheTV, 18, 118, 16, 215);
+            DatDongInput(pn, lblTTV2, cboMaSV_TTV, 18, 118, 54, 215);
+
+            DatDongInput(pn, lblTTV3, dtpNgayCapTTV, 358, 464, 16, 170);
+            DatDongInput(pn, lblTTV4, dtpHanSD_TTV, 358, 464, 54, 170);
+
+            DatDongInput(pn, lblTTV5, cboTinhTrangTTV, 658, 746, 16, wCol3, true);
+
+            DinhDangControlsTrongCard(pn, mauChu, mauReadOnly);
+        }
+
+        private Panel BoTriThanhCongCu(
+            TabPage tab, int x, int y, int cardW, Color mauVien, Color mauChu,
+            Button[] cacNut, Color[] cacMau, int[] cacRong,
+            TextBox txtTim, string placeholder, EventHandler suKienTim)
+        {
+            Panel pnTool = TaoCardTrang(x, y, cardW, 54, mauVien);
+            tab.Controls.Add(pnTool);
+
+            int curX = 16;
+            for (int i = 0; i < cacNut.Length; i++)
+            {
+                Button btn = cacNut[i];
+                DinhDangNut(btn, cacMau[i]);
+                btn.Size = new Size(cacRong[i], 34);
+                btn.Location = new Point(curX, (pnTool.Height - btn.Height) / 2);
+                btn.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                pnTool.Controls.Add(btn);
+                curX += btn.Width + 10;
+            }
+
+            // Đặt font đậm trước khi đo chiều rộng để nhãn Tìm kiếm không bao giờ đè vào ô nhập
+            Font fontTim = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            Label lblTim = new Label
+            {
+                Text = "Tìm kiếm:",
+                Font = fontTim,
+                ForeColor = mauChu,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Anchor = AnchorStyles.Top | AnchorStyles.Left
+            };
+            pnTool.Controls.Add(lblTim);
+
+            int xLbl = curX + 16;
+            int lblW = Math.Max(lblTim.PreferredWidth, TextRenderer.MeasureText(lblTim.Text, fontTim).Width);
+            lblTim.Location = new Point(xLbl, (pnTool.Height - lblTim.PreferredHeight) / 2);
+
+            txtTim.Font = new Font("Segoe UI", 10f, FontStyle.Regular);
+            txtTim.BorderStyle = BorderStyle.FixedSingle;
+            txtTim.BackColor = Color.White;
+            txtTim.ForeColor = mauChu;
+            txtTim.PlaceholderText = placeholder;
+            txtTim.TextChanged += suKienTim;
+            pnTool.Controls.Add(txtTim);
+
+            int xTxt = xLbl + lblW + 10;
+            txtTim.Location = new Point(xTxt, (pnTool.Height - txtTim.Height) / 2);
+            txtTim.Width = Math.Max(180, pnTool.Width - xTxt - 16);
+            txtTim.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            return pnTool;
+        }
+
+        private void BoTriBang(TabPage tab, DataGridView dgv, int x, int y, int cardW, int tabH, Color mauHeader, Color mauChu)
+        {
+            dgv.Location = new Point(x, y);
+            dgv.Size = new Size(cardW, Math.Max(200, tabH - y - 14));
+            dgv.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            DinhDangBang(dgv, mauHeader, mauChu);
+        }
+
+        // 5. Dựng thanh Header thương hiệu, nút phẳng và bảng DataGridView
+        private Panel TaoThanhHeader(Color mauHeader)
+        {
+            Panel pnHeader = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 66,
+                BackColor = mauHeader
+            };
+
+            int viTriChuX = 20;
+            Image? anhLogo = TaiAnhLogo();
+
+            if (anhLogo != null)
+            {
+                try
+                {
+                    using (Bitmap bmp = new Bitmap(anhLogo))
+                    {
+                        Icon = Icon.FromHandle(bmp.GetHicon());
+                    }
+                }
+                catch
+                {
+                }
+
+                Panel pnKhungLogo = new Panel
+                {
+                    Size = new Size(46, 46),
+                    Location = new Point(18, 10),
+                    BackColor = Color.White,
+                    Padding = new Padding(3)
+                };
+
+                PictureBox picLogo = new PictureBox
+                {
+                    Image = anhLogo,
+                    SizeMode = PictureBoxSizeMode.Zoom,
+                    Dock = DockStyle.Fill
+                };
+
+                pnKhungLogo.Controls.Add(picLogo);
+                pnHeader.Controls.Add(pnKhungLogo);
+                viTriChuX = pnKhungLogo.Right + 14;
+            }
+
+            Label lbTruong = new Label
+            {
+                Text = "TRƯỜNG ĐẠI HỌC ĐIỆN LỰC - PHÒNG ĐÀO TẠO & THƯ VIỆN",
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                ForeColor = Color.FromArgb(191, 219, 254),
+                AutoSize = true,
+                Location = new Point(viTriChuX, 11)
+            };
+
+            Label lbTieuDe = new Label
+            {
+                Text = "HỆ THỐNG QUẢN LÝ SINH VIÊN - CẤP THẺ SV & THẺ THƯ VIỆN",
+                Font = new Font("Segoe UI", 13.5f, FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(viTriChuX, 30)
+            };
+
+            pnHeader.Controls.Add(lbTruong);
+            pnHeader.Controls.Add(lbTieuDe);
+            return pnHeader;
+        }
+
+        private Image? TaiAnhLogo()
+        {
+            string[] duongDanThu =
+            {
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "images", "logo.png"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "images", "logo.jpg"),
+                Path.Combine(Directory.GetCurrentDirectory(), "images", "logo.png"),
+                Path.Combine(Directory.GetCurrentDirectory(), "images", "logo.jpg")
+            };
+
+            foreach (string path in duongDanThu)
+            {
+                if (File.Exists(path))
+                {
+                    try
+                    {
+                        using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read))
+                        using (Image imgGoc = Image.FromStream(fs))
+                        {
+                            return new Bitmap(imgGoc);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private void DinhDangNut(Button btn, Color mauNen)
+        {
+            btn.FlatStyle = FlatStyle.Flat;
+            btn.FlatAppearance.BorderSize = 0;
+            btn.FlatAppearance.MouseOverBackColor = ControlPaint.Dark(mauNen, 0.08f);
+            btn.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(mauNen, 0.16f);
+            btn.BackColor = mauNen;
+            btn.ForeColor = Color.White;
+            btn.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            btn.Cursor = Cursors.Hand;
+        }
+
+        private void DinhDangBang(DataGridView dgv, Color mauHeader, Color mauChu)
+        {
+            dgv.RowHeadersVisible = false;
+            dgv.BackgroundColor = Color.White;
+            dgv.BorderStyle = BorderStyle.FixedSingle;
+            dgv.CellBorderStyle = DataGridViewCellBorderStyle.Single;
+            dgv.GridColor = Color.FromArgb(226, 232, 240);
+            dgv.EnableHeadersVisualStyles = false;
+            dgv.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single;
+            dgv.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+            dgv.ColumnHeadersHeight = 36;
+            dgv.RowTemplate.Height = 30;
+
+            dgv.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = mauHeader,
+                ForeColor = Color.White,
+                SelectionBackColor = mauHeader,
+                SelectionForeColor = Color.White,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Padding = new Padding(6, 0, 6, 0)
+            };
+
+            dgv.DefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = Color.White,
+                ForeColor = mauChu,
+                SelectionBackColor = Color.FromArgb(219, 234, 254),
+                SelectionForeColor = mauHeader,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+                Padding = new Padding(6, 0, 6, 0)
+            };
+
+            dgv.AlternatingRowsDefaultCellStyle = new DataGridViewCellStyle
+            {
+                BackColor = Color.FromArgb(248, 250, 252),
+                ForeColor = mauChu,
+                SelectionBackColor = Color.FromArgb(219, 234, 254),
+                SelectionForeColor = mauHeader
+            };
+        }
+
+        // 6. Các hàm hỗ trợ dùng chung (xử lý ký tự lọc và định dạng ngày)
+        private string EscapeRowFilter(string input)
+        {
+            return input
+                .Replace("[", "[[]")
+                .Replace("%", "[%]")
+                .Replace("*", "[*]")
+                .Replace("'", "''");
+        }
+
+        private void DinhDangCotNgay(DataGridView dgv, params string[] tenCot)
+        {
+            foreach (string cot in tenCot)
+            {
+                if (dgv.Columns[cot] is DataGridViewColumn col)
+                {
+                    col.DefaultCellStyle.Format = "dd/MM/yyyy";
+                }
+            }
+        }
+
+        // 7. Tải dữ liệu tổng hợp Sinh viên cùng tình trạng 2 loại thẻ lên Tab 1
         private void LoadData()
         {
             try
@@ -164,8 +554,6 @@ namespace WinFormsApp
                 {
                     conn.Open();
 
-                    // Sử dụng LEFT JOIN để lấy tất cả sinh viên, kể cả sinh viên chưa làm thẻ
-                    // ISNULL dùng để thay thế ô trống thành chữ "Chưa có thẻ" cho trực quan
                     string query = @"
                         SELECT
                             sv.MaSV AS [Mã SV],
@@ -176,25 +564,27 @@ namespace WinFormsApp
                             sv.Khoa AS [Khoa],
                             sv.SoDienThoai AS [Số Điện Thoại],
                             sv.Email AS [Email],
-
                             tsv.MaTheSV AS [Mã Thẻ SV],
                             ISNULL(tsv.TinhTrang, N'Chưa có thẻ') AS [Thẻ SV],
                             tsv.NgayCap AS [Ngày Cấp Thẻ SV],
-
                             ttv.MaTheTV AS [Mã Thẻ TV],
                             ISNULL(ttv.TinhTrang, N'Chưa có thẻ') AS [Thẻ Thư Viện],
                             ttv.NgayCap AS [Ngày Cấp Thẻ TV],
                             ttv.HanSuDung AS [Ngày Hết Hạn]
-
                         FROM dbo.SinhVien sv
                         LEFT JOIN dbo.TheSinhVien tsv ON sv.MaSV = tsv.MaSV
                         LEFT JOIN dbo.TheThuVien ttv ON sv.MaSV = ttv.MaSV
                         ORDER BY sv.MaSV";
 
-                    SqlDataAdapter adapter = new SqlDataAdapter(query, conn);
-                    DataTable dt = new DataTable();
-                    adapter.Fill(dt);             // Đổ dữ liệu từ SQL Server vào DataTable trung gian
-                    dgvSinhVien.DataSource = dt;  // Gắn DataTable làm nguồn dữ liệu cho DataGridView
+                    using (SqlDataAdapter adapter = new SqlDataAdapter(query, conn))
+                    {
+                        DataTable dt = new DataTable();
+                        adapter.Fill(dt);
+                        dgvSinhVien.DataSource = dt;
+                    }
+
+                    DinhDangCotNgay(dgvSinhVien, "Ngày Sinh", "Ngày Cấp Thẻ SV", "Ngày Cấp Thẻ TV", "Ngày Hết Hạn");
+                    ApDungLocSV();
                 }
             }
             catch (Exception ex)
@@ -203,182 +593,133 @@ namespace WinFormsApp
             }
         }
 
-        // ==============================================================
-        // 3. HÀM SINH MÃ TỰ ĐỘNG (Dùng chung cho cả SV, TSV và TTV)
-        // ==============================================================
-        private string TaoMa(string tenBang, string tenCot, string tienTo)
+        // 8. Sinh mã tự động tăng dần (dùng chung cho SV, TSV, TTV)
+        private string TaoMa(SqlConnection conn, string tenBang, string tenCot, string tienTo)
         {
-            using (SqlConnection conn = dbHelper.GetConnection())
-            {
-                conn.Open();
-                // Lấy phần số sau chữ cái (vd SV005 -> 5), tìm số lớn nhất rồi cộng 1
-                string query = $@"
-                    SELECT ISNULL(MAX(
-                        TRY_CONVERT(INT, SUBSTRING({tenCot}, LEN(@TienTo) + 1, 20))
-                    ), 0) + 1
-                    FROM {tenBang}
-                    WHERE {tenCot} LIKE @TienTo + '%'";
+            string query = $@"
+                SELECT ISNULL(MAX(
+                    TRY_CONVERT(INT, SUBSTRING({tenCot}, LEN(@TienTo) + 1, 20))
+                ), 0) + 1
+                FROM {tenBang}
+                WHERE {tenCot} LIKE @TienTo + '%'";
 
-                using (SqlCommand cmd = new SqlCommand(query, conn))
-                {
-                    cmd.Parameters.AddWithValue("@TienTo", tienTo);
-                    int so = Convert.ToInt32(cmd.ExecuteScalar()); // ExecuteScalar trả về 1 ô duy nhất (chứa con số MAX)
-                    return tienTo + so.ToString("D3"); // D3 là định dạng 3 chữ số, ví dụ số 5 sẽ thành 005 -> SV005
-                }
+            using (SqlCommand cmd = new SqlCommand(query, conn))
+            {
+                cmd.Parameters.AddWithValue("@TienTo", tienTo);
+                int so = Convert.ToInt32(cmd.ExecuteScalar());
+                return tienTo + so.ToString("D3");
             }
         }
 
-        // ==============================================================
-        // 4. HÀM KIỂM TRA TÍNH HỢP LỆ CỦA Ô NHẬP TRƯỚC KHI LƯU
-        // ==============================================================
+        // 9. Kiểm tra tính hợp lệ dữ liệu sinh viên trước khi lưu
+        private bool KiemTraEmailHopLe(string email)
+        {
+            try
+            {
+                MailAddress addr = new MailAddress(email);
+                int atIndex = email.IndexOf('@');
+                return addr.Address == email
+                    && atIndex > 0
+                    && email.IndexOf('.', atIndex) > atIndex + 1
+                    && !email.EndsWith(".");
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private bool KiemTraDuLieu()
         {
             if (string.IsNullOrWhiteSpace(txtTen.Text))
             {
-                MessageBox.Show("Vui lòng nhập họ tên sinh viên!");
-                txtTen.Focus(); // Trỏ chuột thẳng vào ô đó
+                MessageBox.Show("Vui lòng nhập họ tên sinh viên!", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtTen.Focus();
                 return false;
             }
 
             if (string.IsNullOrWhiteSpace(txtLop.Text))
             {
-                MessageBox.Show("Vui lòng nhập lớp!");
+                MessageBox.Show("Vui lòng nhập lớp!", "Thiếu thông tin", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtLop.Focus();
                 return false;
             }
 
             if (dtbNgaySinh.Value.Date >= DateTime.Now.Date)
             {
-                MessageBox.Show("Ngày sinh không hợp lệ (Phải nhỏ hơn ngày hiện tại)!");
+                MessageBox.Show("Ngày sinh không hợp lệ (phải nhỏ hơn ngày hiện tại)!", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                dtbNgaySinh.Focus();
                 return false;
             }
 
-            // Kiểm tra số điện thoại: Phải đủ 10 số và chỉ chứa chữ số (TryParse)
             string sdt = txtSDT.Text.Trim();
-            if (!string.IsNullOrEmpty(sdt) && (sdt.Length != 10 || !long.TryParse(sdt, out _)))
+            if (!string.IsNullOrEmpty(sdt) && (sdt.Length != 10 || !sdt.All(char.IsDigit)))
             {
-                MessageBox.Show("Số điện thoại phải gồm đúng 10 chữ số hợp lệ!");
+                MessageBox.Show("Số điện thoại phải gồm đúng 10 chữ số!", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 txtSDT.Focus();
+                return false;
+            }
+
+            string email = txtEmail.Text.Trim();
+            if (!string.IsNullOrEmpty(email) && !KiemTraEmailHopLe(email))
+            {
+                MessageBox.Show("Định dạng email không hợp lệ!", "Dữ liệu không hợp lệ", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                txtEmail.Focus();
                 return false;
             }
 
             return true;
         }
 
-        // ==============================================================
-        // 5. XỬ LÝ SỰ KIỆN CLICK VÀO LƯỚI DANH SÁCH SINH VIÊN (TAB 1)
-        // ==============================================================
+        // 10. Xóa trắng ô nhập và xử lý chọn/bỏ chọn dòng trên bảng Sinh viên
+        private void XoaTrangInputSV()
+        {
+            txtMaSV.Clear();
+            txtTen.Clear();
+            txtLop.Clear();
+            txtKhoa.Clear();
+            txtSDT.Clear();
+            txtEmail.Clear();
+
+            if (GioiTinh.Items.Count > 0) GioiTinh.SelectedIndex = 0;
+            dtbNgaySinh.Value = DateTime.Now.AddYears(-18);
+
+            dgvSinhVien.ClearSelection();
+            lastClickedRowIndexSV = -1;
+        }
+
         private void dgvSinhVien_CellContentClick(object? sender, DataGridViewCellEventArgs e)
         {
-            if (e.RowIndex < 0) return; // Bỏ qua nếu click vào hàng tiêu đề (Index -1)
+            if (e.RowIndex < 0) return;
 
-            // Tính năng Toggle (Nhấn lần 1 bôi xanh, nhấn lần 2 hủy bôi xanh)
             if (e.RowIndex == lastClickedRowIndexSV)
             {
-                dgvSinhVien.ClearSelection(); // Xóa mảng màu xanh trên lưới
-                lastClickedRowIndexSV = -1;   // Đặt lại biến nhớ
-
-                // Xóa trắng các ô nhập liệu vì người dùng đã bỏ chọn
-                txtMaSV.Clear();
-                txtTen.Clear();
-                txtLop.Clear();
-                txtKhoa.Clear();
-                txtSDT.Clear();
-                txtEmail.Clear();
-                GioiTinh.SelectedIndex = 0;
-                dtbNgaySinh.Value = DateTime.Now.AddYears(-18);
-                return; // Ngắt hàm tại đây
+                XoaTrangInputSV();
+                return;
             }
 
-            // Nếu người dùng chọn 1 dòng mới, bốc dữ liệu từ hàng đó đẩy lên giao diện
             DataGridViewRow row = dgvSinhVien.Rows[e.RowIndex];
 
-            txtMaSV.Text = row.Cells["Mã SV"].Value?.ToString();
-            txtTen.Text = row.Cells["Họ Tên"].Value?.ToString();
-            txtLop.Text = row.Cells["Lớp"].Value?.ToString();
-            GioiTinh.Text = row.Cells["Giới Tính"].Value?.ToString();
-            txtKhoa.Text = row.Cells["Khoa"].Value?.ToString();
-            txtSDT.Text = row.Cells["Số Điện Thoại"].Value?.ToString();
-            txtEmail.Text = row.Cells["Email"].Value?.ToString();
+            txtMaSV.Text = row.Cells["Mã SV"].Value?.ToString() ?? "";
+            txtTen.Text = row.Cells["Họ Tên"].Value?.ToString() ?? "";
+            txtLop.Text = row.Cells["Lớp"].Value?.ToString() ?? "";
+            GioiTinh.Text = row.Cells["Giới Tính"].Value?.ToString() ?? "";
+            txtKhoa.Text = row.Cells["Khoa"].Value?.ToString() ?? "";
+            txtSDT.Text = row.Cells["Số Điện Thoại"].Value?.ToString() ?? "";
+            txtEmail.Text = row.Cells["Email"].Value?.ToString() ?? "";
 
             if (DateTime.TryParse(row.Cells["Ngày Sinh"].Value?.ToString(), out DateTime ngaySinh))
                 dtbNgaySinh.Value = ngaySinh;
 
-            lastClickedRowIndexSV = e.RowIndex; // Nhớ lại vị trí dòng vừa bấm
+            lastClickedRowIndexSV = e.RowIndex;
         }
 
-        // ==============================================================
-        // 6. CHỨC NĂNG THÊM SINH VIÊN (Nút "Thêm SV")
-        // ==============================================================
+        // 11. Chức năng Thêm sinh viên mới
         private void btnThem_Click(object? sender, EventArgs e)
         {
-            if (!KiemTraDuLieu()) return; // Dừng nếu nhập thiếu trường bắt buộc
-
-            using (SqlConnection conn = dbHelper.GetConnection())
+            if (!string.IsNullOrWhiteSpace(txtMaSV.Text))
             {
-                try
-                {
-                    conn.Open();
-                    string sdt = txtSDT.Text.Trim();
-
-                    // Kiểm tra xem số điện thoại nhập vào đã bị dùng bởi người khác chưa
-                    if (!string.IsNullOrEmpty(sdt))
-                    {
-                        string checkQuery = "SELECT COUNT(*) FROM SinhVien WHERE SoDienThoai = @CheckSDT";
-                        using (SqlCommand checkCmd = new SqlCommand(checkQuery, conn))
-                        {
-                            checkCmd.Parameters.AddWithValue("@CheckSDT", sdt);
-                            int count = (int)checkCmd.ExecuteScalar();
-                            if (count > 0)
-                            {
-                                MessageBox.Show("Số điện thoại này đã tồn tại trong hệ thống! Vui lòng kiểm tra lại.", "Cảnh báo trùng lặp", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                                return;
-                            }
-                        }
-                    }
-
-                    string maSV = TaoMa("SinhVien", "MaSV", "SV"); // Tự động sinh mã tiếp theo
-
-                    // Cấu trúc INSERT INTO chuẩn ADO.NET với tham số chống SQL Injection
-                    string sqlSV = @"
-                        INSERT INTO SinhVien (MaSV, HoTen, NgaySinh, GioiTinh, Lop, Khoa, SoDienThoai, Email)
-                        VALUES (@MaSV, @HoTen, @NgaySinh, @GioiTinh, @Lop, @Khoa, @SoDienThoai, @Email)";
-
-                    using (SqlCommand cmd = new SqlCommand(sqlSV, conn))
-                    {
-                        cmd.Parameters.AddWithValue("@MaSV", maSV);
-                        cmd.Parameters.AddWithValue("@HoTen", txtTen.Text.Trim());
-                        cmd.Parameters.AddWithValue("@NgaySinh", dtbNgaySinh.Value.Date);
-                        cmd.Parameters.AddWithValue("@GioiTinh", GioiTinh.Text);
-                        cmd.Parameters.AddWithValue("@Lop", txtLop.Text.Trim());
-                        // Dùng DBNull.Value nếu người dùng bỏ trống các trường không bắt buộc (Khoa, SĐT, Email)
-                        cmd.Parameters.AddWithValue("@Khoa", string.IsNullOrWhiteSpace(txtKhoa.Text) ? (object)DBNull.Value : txtKhoa.Text.Trim());
-                        cmd.Parameters.AddWithValue("@SoDienThoai", string.IsNullOrWhiteSpace(txtSDT.Text) ? (object)DBNull.Value : txtSDT.Text.Trim());
-                        cmd.Parameters.AddWithValue("@Email", string.IsNullOrWhiteSpace(txtEmail.Text) ? (object)DBNull.Value : txtEmail.Text.Trim());
-
-                        cmd.ExecuteNonQuery(); // Thực thi lệnh Ghi dữ liệu
-                    }
-
-                    MessageBox.Show("Thêm sinh viên thành công!\nMã SV: " + maSV, "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-                    LoadData();           // Tải lại lưới Tab 1
-                    LoadComboBoxMaSV();   // Cập nhật sinh viên mới vào ComboBox ở Tab 2 và 3
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show("Lỗi khi thêm sinh viên: " + ex.Message, "Thông báo lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                }
-            }
-        }
-
-        // ==============================================================
-        // 7. CHỨC NĂNG SỬA SINH VIÊN (Nút "Sửa SV")
-        // ==============================================================
-        private void btnSua_Click(object? sender, EventArgs e)
-        {
-            if (string.IsNullOrWhiteSpace(txtMaSV.Text))
-            {
-                MessageBox.Show("Vui lòng chọn sinh viên cần sửa từ danh sách bên dưới!");
+                MessageBox.Show("Vui lòng nhấn Làm mới trước khi thêm sinh viên mới!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -389,27 +730,93 @@ namespace WinFormsApp
                 try
                 {
                     conn.Open();
-
-                    // Chặn việc sửa số điện thoại bị trùng với 1 sinh viên KHÁC (MaSV <> @MaSV)
                     string sdt = txtSDT.Text.Trim();
+
                     if (!string.IsNullOrEmpty(sdt))
                     {
-                        string checkQuery = "SELECT COUNT(*) FROM SinhVien WHERE SoDienThoai = @CheckSDT AND MaSV <> @MaSV";
+                        string checkQuery = "SELECT COUNT(*) FROM dbo.SinhVien WHERE SoDienThoai = @CheckSDT";
                         using (SqlCommand checkCmd = new SqlCommand(checkQuery, conn))
                         {
                             checkCmd.Parameters.AddWithValue("@CheckSDT", sdt);
-                            checkCmd.Parameters.AddWithValue("@MaSV", txtMaSV.Text.Trim());
-                            if ((int)checkCmd.ExecuteScalar() > 0)
+                            if (Convert.ToInt32(checkCmd.ExecuteScalar()) > 0)
                             {
-                                MessageBox.Show("Số điện thoại này đã thuộc về một sinh viên khác!", "Cảnh báo trùng lặp", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                MessageBox.Show("Số điện thoại này đã tồn tại trong hệ thống! Vui lòng kiểm tra lại.", "Cảnh báo trùng lặp", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                txtSDT.Focus();
                                 return;
                             }
                         }
                     }
 
-                    // Lệnh UPDATE dựa vào khóa chính MaSV
+                    string maSV = TaoMa(conn, "dbo.SinhVien", "MaSV", "SV");
+
                     string sqlSV = @"
-                        UPDATE SinhVien
+                        INSERT INTO dbo.SinhVien (MaSV, HoTen, NgaySinh, GioiTinh, Lop, Khoa, SoDienThoai, Email)
+                        VALUES (@MaSV, @HoTen, @NgaySinh, @GioiTinh, @Lop, @Khoa, @SoDienThoai, @Email)";
+
+                    using (SqlCommand cmd = new SqlCommand(sqlSV, conn))
+                    {
+                        cmd.Parameters.AddWithValue("@MaSV", maSV);
+                        cmd.Parameters.AddWithValue("@HoTen", txtTen.Text.Trim());
+                        cmd.Parameters.AddWithValue("@NgaySinh", dtbNgaySinh.Value.Date);
+                        cmd.Parameters.AddWithValue("@GioiTinh", GioiTinh.Text);
+                        cmd.Parameters.AddWithValue("@Lop", txtLop.Text.Trim());
+                        cmd.Parameters.AddWithValue("@Khoa", string.IsNullOrWhiteSpace(txtKhoa.Text) ? (object)DBNull.Value : txtKhoa.Text.Trim());
+                        cmd.Parameters.AddWithValue("@SoDienThoai", string.IsNullOrWhiteSpace(sdt) ? (object)DBNull.Value : sdt);
+                        cmd.Parameters.AddWithValue("@Email", string.IsNullOrWhiteSpace(txtEmail.Text) ? (object)DBNull.Value : txtEmail.Text.Trim());
+
+                        cmd.ExecuteNonQuery();
+                    }
+
+                    MessageBox.Show("Thêm sinh viên thành công!\nMã SV: " + maSV, "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                    txtTimSV.Clear();
+                    XoaTrangInputSV();
+                    LoadData();
+                    LoadComboBoxMaSV();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Lỗi khi thêm sinh viên: " + ex.Message, "Thông báo lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        // 12. Chức năng Cập nhật thông tin sinh viên
+        private void btnSua_Click(object? sender, EventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(txtMaSV.Text))
+            {
+                MessageBox.Show("Vui lòng chọn sinh viên cần sửa từ danh sách bên dưới!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            if (!KiemTraDuLieu()) return;
+
+            using (SqlConnection conn = dbHelper.GetConnection())
+            {
+                try
+                {
+                    conn.Open();
+                    string sdt = txtSDT.Text.Trim();
+
+                    if (!string.IsNullOrEmpty(sdt))
+                    {
+                        string checkQuery = "SELECT COUNT(*) FROM dbo.SinhVien WHERE SoDienThoai = @CheckSDT AND MaSV <> @MaSV";
+                        using (SqlCommand checkCmd = new SqlCommand(checkQuery, conn))
+                        {
+                            checkCmd.Parameters.AddWithValue("@CheckSDT", sdt);
+                            checkCmd.Parameters.AddWithValue("@MaSV", txtMaSV.Text.Trim());
+                            if (Convert.ToInt32(checkCmd.ExecuteScalar()) > 0)
+                            {
+                                MessageBox.Show("Số điện thoại này đã thuộc về một sinh viên khác!", "Cảnh báo trùng lặp", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                                txtSDT.Focus();
+                                return;
+                            }
+                        }
+                    }
+
+                    string sqlSV = @"
+                        UPDATE dbo.SinhVien
                         SET HoTen = @HoTen,
                             NgaySinh = @NgaySinh,
                             GioiTinh = @GioiTinh,
@@ -427,16 +834,17 @@ namespace WinFormsApp
                         cmd.Parameters.AddWithValue("@GioiTinh", GioiTinh.Text);
                         cmd.Parameters.AddWithValue("@Lop", txtLop.Text.Trim());
                         cmd.Parameters.AddWithValue("@Khoa", string.IsNullOrWhiteSpace(txtKhoa.Text) ? (object)DBNull.Value : txtKhoa.Text.Trim());
-                        cmd.Parameters.AddWithValue("@SoDienThoai", string.IsNullOrWhiteSpace(txtSDT.Text) ? (object)DBNull.Value : txtSDT.Text.Trim());
+                        cmd.Parameters.AddWithValue("@SoDienThoai", string.IsNullOrWhiteSpace(sdt) ? (object)DBNull.Value : sdt);
                         cmd.Parameters.AddWithValue("@Email", string.IsNullOrWhiteSpace(txtEmail.Text) ? (object)DBNull.Value : txtEmail.Text.Trim());
 
-                        if (cmd.ExecuteNonQuery() == 0) // Trả về số dòng bị ảnh hưởng, nếu là 0 nghĩa là ko tìm thấy SV để sửa
+                        if (cmd.ExecuteNonQuery() == 0)
                             throw new Exception("Không tìm thấy sinh viên!");
                     }
 
                     MessageBox.Show("Cập nhật thông tin sinh viên thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    XoaTrangInputSV();
                     LoadData();
-                    LoadComboBoxMaSV(); // Tải lại danh sách tên vì tên có thể vừa được sửa đổi
+                    LoadComboBoxMaSV();
                 }
                 catch (Exception ex)
                 {
@@ -445,24 +853,21 @@ namespace WinFormsApp
             }
         }
 
-        // ==============================================================
-        // 8. CHỨC NĂNG XÓA SINH VIÊN VÀ XÓA DÂY CHUYỀN THẺ
-        // ==============================================================
+        // 13. Chức năng Xóa sinh viên và toàn bộ thẻ liên quan (dùng Transaction)
         private void btnXoa_Click(object? sender, EventArgs e)
         {
             if (string.IsNullOrWhiteSpace(txtMaSV.Text))
             {
-                MessageBox.Show("Vui lòng chọn sinh viên cần xóa!");
+                MessageBox.Show("Vui lòng chọn sinh viên cần xóa!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            // Hiện thông báo xác nhận an toàn trước khi xóa
+            string maSV = txtMaSV.Text.Trim();
             DialogResult result = MessageBox.Show(
-                "Bạn có chắc chắn muốn xóa sinh viên " + txtMaSV.Text + " và toàn bộ các thẻ liên quan không?",
+                "Bạn có chắc chắn muốn xóa sinh viên " + maSV + " và toàn bộ các thẻ liên quan không?",
                 "Xác nhận xóa",
                 MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question
-            );
+                MessageBoxIcon.Question);
 
             if (result != DialogResult.Yes) return;
 
@@ -471,30 +876,49 @@ namespace WinFormsApp
                 try
                 {
                     conn.Open();
-
-                    // Viết gộp 3 câu lệnh Delete để Xóa thẻ phụ thuộc trước, xóa Sinh Viên sau
-                    // Giúp tránh lỗi vi phạm Khóa Ngoại (Foreign Key Constraint)
-                    string query = @"
-                        DELETE FROM dbo.TheSinhVien WHERE MaSV = @MaSV;
-                        DELETE FROM dbo.TheThuVien WHERE MaSV = @MaSV;
-                        DELETE FROM dbo.SinhVien WHERE MaSV = @MaSV;";
-
-                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    using (SqlTransaction tran = conn.BeginTransaction())
                     {
-                        cmd.Parameters.AddWithValue("@MaSV", txtMaSV.Text.Trim());
-                        int kq = cmd.ExecuteNonQuery();
+                        try
+                        {
+                            using (SqlCommand cmdTSV = new SqlCommand("DELETE FROM dbo.TheSinhVien WHERE MaSV = @MaSV", conn, tran))
+                            {
+                                cmdTSV.Parameters.AddWithValue("@MaSV", maSV);
+                                cmdTSV.ExecuteNonQuery();
+                            }
 
-                        if (kq > 0)
-                        {
-                            MessageBox.Show("Xóa sinh viên thành công!");
-                            btnLamMoi_Click(sender, e); // Xóa trắng màn hình vừa chọn
-                            LoadTheSVData();            // Xóa luôn thẻ ở Tab 2
-                            LoadTheTVData();            // Xóa luôn thẻ ở Tab 3
-                            LoadComboBoxMaSV();         // Xóa tên người này khỏi danh sách chọn
+                            using (SqlCommand cmdTTV = new SqlCommand("DELETE FROM dbo.TheThuVien WHERE MaSV = @MaSV", conn, tran))
+                            {
+                                cmdTTV.Parameters.AddWithValue("@MaSV", maSV);
+                                cmdTTV.ExecuteNonQuery();
+                            }
+
+                            int kqSV;
+                            using (SqlCommand cmdSV = new SqlCommand("DELETE FROM dbo.SinhVien WHERE MaSV = @MaSV", conn, tran))
+                            {
+                                cmdSV.Parameters.AddWithValue("@MaSV", maSV);
+                                kqSV = cmdSV.ExecuteNonQuery();
+                            }
+
+                            if (kqSV > 0)
+                            {
+                                tran.Commit();
+                                MessageBox.Show("Xóa sinh viên thành công!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                XoaTrangInputSV();
+                                LoadData();
+                                LoadTheSVData();
+                                LoadTheTVData();
+                                LoadComboBoxMaSV();
+                            }
+                            else
+                            {
+                                tran.Rollback();
+                                MessageBox.Show("Không tìm thấy sinh viên!", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            }
                         }
-                        else
+                        catch
                         {
-                            MessageBox.Show("Không tìm thấy sinh viên!");
+                            tran.Rollback();
+                            throw;
                         }
                     }
                 }
@@ -505,13 +929,7 @@ namespace WinFormsApp
             }
         }
 
-        // Chuyển hướng nút click cũ sang hàm làm mới chuẩn
-        private void btnHienThi_Click(object? sender, EventArgs e)
-        {
-            btnLamMoi_Click(sender, e);
-        }
-
-        // Hàm này bốc danh sách Sinh viên đưa vào menu xổ xuống ở Tab 2 và Tab 3
+        // 14. Tải danh sách Sinh viên lên ComboBox chọn mã ở Tab 2 và Tab 3
         private void LoadComboBoxMaSV()
         {
             using (SqlConnection conn = dbHelper.GetConnection())
@@ -519,19 +937,19 @@ namespace WinFormsApp
                 try
                 {
                     conn.Open();
-                    // Thay vì chỉ hiện mỗi Mã SV, nối thêm Họ tên bằng dấu '-' cho dễ nhìn khi chọn
                     string query = "SELECT MaSV, (MaSV + N' - ' + HoTen) AS HienThi FROM dbo.SinhVien ORDER BY MaSV";
-                    SqlCommand cmd = new SqlCommand(query, conn);
-                    SqlDataReader reader = cmd.ExecuteReader();
                     DataTable dt = new DataTable();
-                    dt.Load(reader);
 
-                    // Setup cho ComboBox Tab 2
+                    using (SqlCommand cmd = new SqlCommand(query, conn))
+                    using (SqlDataReader reader = cmd.ExecuteReader())
+                    {
+                        dt.Load(reader);
+                    }
+
                     cboMaSV_TSV.DataSource = dt;
-                    cboMaSV_TSV.DisplayMember = "HienThi"; // Chữ hiện lên màn hình: "SV001 - Nguyễn Trường Giang"
-                    cboMaSV_TSV.ValueMember = "MaSV";      // Giá trị ngầm bên dưới dùng để gán SQL: "SV001"
+                    cboMaSV_TSV.DisplayMember = "HienThi";
+                    cboMaSV_TSV.ValueMember = "MaSV";
 
-                    // Setup cho ComboBox Tab 3 (cần tạo bản Copy để 2 Tab chọn độc lập không bị dính vào nhau)
                     DataTable dt2 = dt.Copy();
                     cboMaSV_TTV.DataSource = dt2;
                     cboMaSV_TTV.DisplayMember = "HienThi";
@@ -539,43 +957,49 @@ namespace WinFormsApp
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Lỗi tải danh sách mã sinh viên: " + ex.Message);
+                    MessageBox.Show("Lỗi tải danh sách mã sinh viên: " + ex.Message, "Thông báo lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
         }
 
-        // ==============================================================
-        // TÌM KIẾM & XÓA TRẮNG FORM TAB 1 (Làm Mới)
-        // ==============================================================
-        private void txtTimSV_TextChanged(object? sender, EventArgs e)
+        // 15. Lọc tìm kiếm tức thời và làm mới Tab 1
+        private void ApDungLocSV()
         {
             if (dgvSinhVien.DataSource is DataTable dt)
             {
-                string kw = txtTimSV.Text.Trim().Replace("'", "''");
-                dt.DefaultView.RowFilter = string.IsNullOrEmpty(kw) ? "" :
-                    $"[Mã SV] LIKE '%{kw}%' OR [Họ Tên] LIKE '%{kw}%' OR [Lớp] LIKE '%{kw}%' OR " +
-                    $"ISNULL([Khoa], '') LIKE '%{kw}%' OR ISNULL([Số Điện Thoại], '') LIKE '%{kw}%' OR " +
-                    $"ISNULL([Mã Thẻ SV], '') LIKE '%{kw}%' OR ISNULL([Thẻ SV], 'Chưa có thẻ') LIKE '%{kw}%' OR " +
-                    $"ISNULL([Mã Thẻ TV], '') LIKE '%{kw}%' OR ISNULL([Thẻ Thư Viện], 'Chưa có thẻ') LIKE '%{kw}%'";
+                try
+                {
+                    string kw = EscapeRowFilter(txtTimSV.Text.Trim());
+                    dt.DefaultView.RowFilter = string.IsNullOrEmpty(kw) ? "" :
+                        $"[Mã SV] LIKE '%{kw}%' OR [Họ Tên] LIKE '%{kw}%' OR [Lớp] LIKE '%{kw}%' OR " +
+                        $"ISNULL([Khoa], '') LIKE '%{kw}%' OR ISNULL([Số Điện Thoại], '') LIKE '%{kw}%' OR " +
+                        $"ISNULL([Mã Thẻ SV], '') LIKE '%{kw}%' OR ISNULL([Thẻ SV], 'Chưa có thẻ') LIKE '%{kw}%' OR " +
+                        $"ISNULL([Mã Thẻ TV], '') LIKE '%{kw}%' OR ISNULL([Thẻ Thư Viện], 'Chưa có thẻ') LIKE '%{kw}%'";
+                }
+                catch
+                {
+                    dt.DefaultView.RowFilter = "";
+                }
+
                 dgvSinhVien.ClearSelection();
                 lastClickedRowIndexSV = -1;
             }
         }
+
+        private void txtTimSV_TextChanged(object? sender, EventArgs e)
+        {
+            ApDungLocSV();
+        }
+
+        private void btnHienThi_Click(object? sender, EventArgs e)
+        {
+            btnLamMoi_Click(sender, e);
+        }
+
         private void btnLamMoi_Click(object? sender, EventArgs e)
         {
-            txtTimSV.Clear(); // Xóa từ khóa tìm kiếm (bảng sẽ tự bung ra đầy đủ)
-            txtMaSV.Clear();
-            txtTen.Clear();
-            txtLop.Clear();
-            txtKhoa.Clear();
-            txtSDT.Clear();
-            txtEmail.Clear();
-
-            if (GioiTinh.Items.Count > 0) GioiTinh.SelectedIndex = 0;
-            dtbNgaySinh.Value = DateTime.Now.AddYears(-18);
-
-            dgvSinhVien.ClearSelection();
-            lastClickedRowIndexSV = -1;
+            txtTimSV.Clear();
+            XoaTrangInputSV();
             LoadData();
         }
     }
